@@ -1,0 +1,3 @@
+docker:
+  ghcr.io/tylerjamesmadsen/aurora-dx-nvidia-lts:
+    use-sigstore-attachments: true

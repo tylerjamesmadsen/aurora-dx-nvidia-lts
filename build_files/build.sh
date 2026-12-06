@@ -2,26 +2,53 @@
 
 set -ouex pipefail
 
-# Copy the contents of system_files/ of the git repo to /
-cp -avf "/ctx/system_files"/. /
+# Safely copy system_files without clobbering ownership or failing on empty dirs
+if [ -d /ctx/system_files ] && [ -n "$(ls -A /ctx/system_files)" ]; then
+    cp -rv --no-preserve=ownership /ctx/system_files/. /
+fi
 
-### Install packages
+# Load kernel and NVIDIA version metadata from akmods-nvidia-lts
+source /akmods/rpms/kmods/nvidia-vars
 
-# Packages can be installed from any enabled yum repo on the image.
-# RPMfusion repos are available by default in ublue main images
-# List of rpmfusion packages can be found here:
-# https://mirrors.rpmfusion.org/mirrorlist?path=free/fedora/updates/43/x86_64/repoview/index.html&protocol=https&redirect=1
+BASE_KVER=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core | head -n 1)
+if [ "${BASE_KVER}" != "${KERNEL_VERSION}" ]; then
+    echo "Aligning kernel from ${BASE_KVER} to ${KERNEL_VERSION} using /akmods/kernel-rpms"
+    KERNEL_RPMS=(
+        /akmods/kernel-rpms/kernel-[0-9]*.rpm
+        /akmods/kernel-rpms/kernel-core-*.rpm
+        /akmods/kernel-rpms/kernel-modules-*.rpm
+        /akmods/kernel-rpms/kernel-devel-*.rpm
+    )
+    if ! dnf5 upgrade -y "${KERNEL_RPMS[@]}"; then
+        dnf5 downgrade -y "${KERNEL_RPMS[@]}"
+    fi
+fi
 
-# this installs a package from fedora repos
-dnf5 install -y tmux
+KVER="${KERNEL_VERSION}"
 
-# Use a COPR Example:
-#
-# dnf5 -y copr enable ublue-os/staging
-# dnf5 -y install package
-# Disable COPRs so they don't end up enabled on the final image:
-# dnf5 -y copr disable ublue-os/staging
+# Run Universal Blue's nvidia-install.sh from akmods-nvidia-lts
+# Installs ublue-os-nvidia-addons, matching 580.xx kmod + userspace + CUDA +
+# egl-wayland + libva-nvidia-driver + nvidia-container-toolkit, SELinux policy,
+# and /usr/lib/dracut/dracut.conf.d/99-nvidia.conf.
+export AKMODNV_PATH="/akmods/rpms"
+export IMAGE_NAME="aurora-dx"
+/akmods/rpms/ublue-os/nvidia-install.sh
 
-#### Example for enabling a System Unit File
+# Merge cosign.pub sigstoreSigned rule into /etc/containers/policy.json
+# while preserving Aurora's existing ublue-os, toolbx, and Red Hat trust rules
+mkdir -p /etc/containers
+jq '.transports.docker["ghcr.io/tylerjamesmadsen/aurora-dx-nvidia-lts"] = [{"type": "sigstoreSigned", "keyPath": "/etc/pki/containers/aurora-dx-nvidia-lts.pub", "signedIdentity": {"type": "matchRepository"}}]' \
+    /usr/share/containers/policy.json > /etc/containers/policy.json
 
-systemctl enable podman.socket
+# Verify kernel modules landed for KVER
+find "/usr/lib/modules/${KVER}" -name 'nvidia*.ko*' | grep -q .
+
+# Rebuild initramfs with nvidia modules included and nouveau omitted
+DRACUT_NO_XATTR=1 dracut --no-hostonly --kver "${KVER}" --reproducible -v \
+    --add ostree --add bootc -f "/usr/lib/modules/${KVER}/initramfs.img"
+chmod 0600 "/usr/lib/modules/${KVER}/initramfs.img"
+
+# Verify initramfs contains nvidia.ko
+lsinitrd "/usr/lib/modules/${KVER}/initramfs.img" | grep -q 'nvidia\.ko'
+
+dnf5 clean all
