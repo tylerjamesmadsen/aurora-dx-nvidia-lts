@@ -13,14 +13,27 @@ source /akmods/rpms/kmods/nvidia-vars
 BASE_KVER=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core | head -n 1)
 if [ "${BASE_KVER}" != "${KERNEL_VERSION}" ]; then
     echo "Aligning kernel from ${BASE_KVER} to ${KERNEL_VERSION} using /akmods/kernel-rpms"
+    shopt -s nullglob
     KERNEL_RPMS=(
         /akmods/kernel-rpms/kernel-[0-9]*.rpm
         /akmods/kernel-rpms/kernel-core-*.rpm
         /akmods/kernel-rpms/kernel-modules-*.rpm
         /akmods/kernel-rpms/kernel-devel-*.rpm
     )
-    if ! dnf5 upgrade -y "${KERNEL_RPMS[@]}"; then
+    shopt -u nullglob
+    if [ "${#KERNEL_RPMS[@]}" -eq 0 ]; then
+        echo "Error: no kernel RPMs found in /akmods/kernel-rpms"
+        exit 1
+    fi
+    if [ "$(printf '%s\n%s\n' "${BASE_KVER}" "${KERNEL_VERSION}" | sort -V | tail -n 1)" = "${BASE_KVER}" ]; then
         dnf5 downgrade -y "${KERNEL_RPMS[@]}"
+    else
+        dnf5 upgrade -y "${KERNEL_RPMS[@]}"
+    fi
+    ALIGNED_KVER=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core | head -n 1)
+    if [ "${ALIGNED_KVER}" != "${KERNEL_VERSION}" ]; then
+        echo "Error: kernel is ${ALIGNED_KVER}, expected ${KERNEL_VERSION}. Update the akmods-nvidia-lts tag in Containerfile."
+        exit 1
     fi
 fi
 
