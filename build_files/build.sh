@@ -42,14 +42,14 @@ jq '.transports.docker["ghcr.io/tylerjamesmadsen/aurora-dx-nvidia-lts"] = [{"typ
     /usr/share/containers/policy.json > /etc/containers/policy.json
 
 # Verify kernel modules landed for KVER
-find "/usr/lib/modules/${KVER}" -name 'nvidia*.ko*' | grep -q .
+find "/usr/lib/modules/${KVER}" -name 'nvidia*.ko*' | grep . >/dev/null
 
 # Rebuild initramfs with nvidia modules included and nouveau omitted
 DRACUT_NO_XATTR=1 dracut --no-hostonly --kver "${KVER}" --reproducible -v \
     --add ostree --add bootc -f "/usr/lib/modules/${KVER}/initramfs.img"
 chmod 0600 "/usr/lib/modules/${KVER}/initramfs.img"
 
-# Verify initramfs contains nvidia.ko
-lsinitrd "/usr/lib/modules/${KVER}/initramfs.img" | grep -q 'nvidia\.ko'
+# Verify initramfs contains nvidia.ko (avoid grep -q with pipefail causing SIGPIPE 141)
+lsinitrd "/usr/lib/modules/${KVER}/initramfs.img" | grep 'nvidia\.ko' >/dev/null
 
 dnf5 clean all
