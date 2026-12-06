@@ -32,6 +32,7 @@ KVER="${KERNEL_VERSION}"
 # and /usr/lib/dracut/dracut.conf.d/99-nvidia.conf.
 export AKMODNV_PATH="/akmods/rpms"
 export IMAGE_NAME="aurora-dx"
+export MULTILIB=0
 /akmods/rpms/ublue-os/nvidia-install.sh
 
 # Merge cosign.pub sigstoreSigned rule into /etc/containers/policy.json
