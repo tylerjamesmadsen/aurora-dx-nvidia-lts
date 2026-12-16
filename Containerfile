@@ -1,4 +1,7 @@
-FROM ghcr.io/ublue-os/akmods-nvidia-lts:main-45-7.3.4-300.fc45.x86_64 AS akmods
+ARG FEDORA_VERSION=45
+ARG KERNEL_VERSION=7.3.6-300.fc45.x86_64
+
+FROM ghcr.io/ublue-os/akmods-nvidia-lts:main-${FEDORA_VERSION}-${KERNEL_VERSION} AS akmods
 
 # Allow build scripts to be referenced without being copied into the final image
 FROM scratch AS ctx

@@ -66,9 +66,38 @@ jobs:
           echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> ${GITHUB_ENV}
           echo "IMAGE_NAME=${IMAGE_NAME,,}" >> ${GITHUB_ENV}
 
+      - name: Inspect base image and verify akmods availability
+        id: base-meta
+        run: |
+          META=$(skopeo inspect docker://ghcr.io/ublue-os/aurora-dx:stable)
+          KERNEL_VERSION=$(echo "$META" | jq -r '.Labels["ostree.linux"]')
+          FEDORA_VERSION=$(echo "$META" | jq -r '.Labels["org.opencontainers.image.version"] | split(".")[0]')
+
+          if [[ -z "$KERNEL_VERSION" || "$KERNEL_VERSION" == "null" ]]; then
+            echo "Failed to detect ostree.linux label from base image" >&2
+            exit 1
+          fi
+
+          AKMODS_IMAGE="docker://ghcr.io/ublue-os/akmods-nvidia-lts:main-${FEDORA_VERSION}-${KERNEL_VERSION}"
+          echo "Checking for matching akmods image: ${AKMODS_IMAGE}"
+
+          if skopeo inspect --raw "${AKMODS_IMAGE}" >/dev/null 2>&1; then
+            echo "akmods_ready=true" >> "$GITHUB_OUTPUT"
+            echo "kernel_version=${KERNEL_VERSION}" >> "$GITHUB_OUTPUT"
+            echo "fedora_version=${FEDORA_VERSION}" >> "$GITHUB_OUTPUT"
+            echo "Found matching akmods image for Fedora ${FEDORA_VERSION}, Kernel ${KERNEL_VERSION}"
+          else
+            echo "akmods_ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Matching akmods image (${AKMODS_IMAGE}) is not published yet. Skipping build."
+          fi
+
       # This actually builds the container image
       - name: Build Image
         id: build-image
+        if: steps.base-meta.outputs.akmods_ready == 'true'
+        env:
+          KERNEL_VERSION: ${{ steps.base-meta.outputs.kernel_version }}
+          FEDORA_VERSION: ${{ steps.base-meta.outputs.fedora_version }}
         run: |
           just build \
             ${IMAGE_NAME} \
@@ -77,6 +106,7 @@ jobs:
       # This is optional, this provides smaller delta updates
       - name: Rechunk with rpm-ostree
         id: rechunk
+        if: steps.base-meta.outputs.akmods_ready == 'true'
         run: |
           just ostree-rechunk \
             ${IMAGE_NAME} \
@@ -94,6 +124,7 @@ jobs:
 
       - name: Generate Build Tags
         id: gen-build-tags
+        if: steps.base-meta.outputs.akmods_ready == 'true'
         run: |
           alias_tags="$(just generate-build-tags \
                         ${IMAGE_NAME} \
@@ -105,6 +136,7 @@ jobs:
 
       - name: Tag Image
         id: tag-images
+        if: steps.base-meta.outputs.akmods_ready == 'true'
         env:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
         run: |
@@ -117,14 +149,14 @@ jobs:
       # They also check if the runner is on the default branch so that things like the merge queue (if you enable it), are going to work
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.base-meta.outputs.akmods_ready == 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push To GHCR
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.base-meta.outputs.akmods_ready == 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         id: push-image
         env:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
@@ -144,14 +176,14 @@ jobs:
       # to consume. For more details, review the image signing section of the README.
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.base-meta.outputs.akmods_ready == 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:
           # be careful when upgrading major versions
           cosign-release: 'v3.1.5'
 
       - name: Sign container image
         id: sign-image
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.base-meta.outputs.akmods_ready == 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           COSIGN_EXPERIMENTAL: false
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}

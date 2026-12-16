@@ -99,6 +99,12 @@ build $target_image=image_name $tag=default_tag:
     set -euox pipefail
 
     BUILD_ARGS=()
+    if [[ -n "${KERNEL_VERSION:-}" ]]; then
+        BUILD_ARGS+=("--build-arg" "KERNEL_VERSION=${KERNEL_VERSION}")
+    fi
+    if [[ -n "${FEDORA_VERSION:-}" ]]; then
+        BUILD_ARGS+=("--build-arg" "FEDORA_VERSION=${FEDORA_VERSION}")
+    fi
     LABELS=()
     if [[ -z "$(git status -s)" ]]; then
         GIT_SHA=$(git rev-parse --short HEAD)
